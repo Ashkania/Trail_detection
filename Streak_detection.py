@@ -61,6 +61,41 @@ def load_and_stretch(filepath, hdu_index=1):
         )
     return data, uint8
 
+def build_star_mask_from_dr(dr_path, img_shape, radius=8):
+    """
+    Build a star mask from fistar extractions using circular masks.
+    Radius per star = s * psf_scale, where s is the Gaussian sigma.
+
+    psf_scale=2.0 ≈ 1 FWHM. Raise to 3.0 for safety margin.
+    """
+
+    mask = np.zeros(img_shape, dtype=np.uint8)
+
+    with h5py.File(dr_path, 'r') as f:
+        base = '/SourceExtraction/Version000/Sources'
+        base_catalog = 'ProjectedSources/Version000'
+        xs = f[f'{base}/x'][:]
+        ys = f[f'{base}/y'][:]
+        xcat = f[f'{base_catalog}/x'][:]
+        ycat = f[f'{base_catalog}/y'][:]
+        # ss = f[f'{base}/s'][:]
+
+    # print(f"[+] fistar sources: {len(xs)}")
+    # print(f"[+] s range: {ss.min():.2f} – {ss.max():.2f}  mean={ss.mean():.2f}")
+
+    # for x, y in zip(xs, ys):
+    for x, y in zip(xcat, ycat):
+        # radius = max(3, int(round(s * psf_scale)))
+        cv2.circle(mask, (int(round(x)), int(round(y))), radius, 255, -1)
+
+    # for xc, yc in zip(xcat, ycat):
+    #     cv2.circle(mask, (int(round(xc)), int(round(yc))), radius -1, 255, -1)
+
+    masked_fraction = np.sum(mask > 0) / mask.size
+    print(f"[+] Mask coverage: {masked_fraction*100:.1f}% of image")
+
+    return mask.astype(bool)
+
 
 def inpaint_stars(uint8_img, star_mask, method='median'):
     """
@@ -500,40 +535,6 @@ def classify_detections(img, lines, min_length=200):
     return detections
 
 
-def build_star_mask_from_dr(dr_path, img_shape, radius=4):
-    """
-    Build a star mask from fistar extractions using circular masks.
-    Radius per star = s * psf_scale, where s is the Gaussian sigma.
-
-    psf_scale=2.0 ≈ 1 FWHM. Raise to 3.0 for safety margin.
-    """
-
-    mask = np.zeros(img_shape, dtype=np.uint8)
-
-    with h5py.File(dr_path, 'r') as f:
-        base = '/SourceExtraction/Version000/Sources'
-        base_catalog = 'ProjectedSources/Version000'
-        xs = f[f'{base}/x'][:]
-        ys = f[f'{base}/y'][:]
-        xcat = f[f'{base_catalog}/x'][:]
-        ycat = f[f'{base_catalog}/y'][:]
-        # ss = f[f'{base}/s'][:]
-
-    print(f"[+] fistar sources: {len(xs)}")
-    # print(f"[+] s range: {ss.min():.2f} – {ss.max():.2f}  mean={ss.mean():.2f}")
-
-    for x, y in zip(xs, ys):
-        # radius = max(3, int(round(s * psf_scale)))
-        cv2.circle(mask, (int(round(x)), int(round(y))), radius, 255, -1)
-
-    # for xc, yc in zip(xcat, ycat):
-    #     cv2.circle(mask, (int(round(xc)), int(round(yc))), radius -1, 255, -1)
-
-    masked_fraction = np.sum(mask > 0) / mask.size
-    print(f"[+] Mask coverage: {masked_fraction*100:.1f}% of image")
-
-    return mask.astype(bool)
-
 
 def filter_by_star_overlap(detections, star_mask, overlap_threshold=0.85):
     """
@@ -831,6 +832,8 @@ if __name__ == "__main__":
     # Exploring Canny thresholds...
     # explore_canny_thresholds(stages['sharpened'])
 
+    cv2.imwrite('debug_prepped.png', stages['sharpened'])
+
     # ── Running Canny edge detector...
     edge_img = apply_canny(
         stages['sharpened'],
@@ -874,7 +877,7 @@ if __name__ == "__main__":
 
 
     save_ds9_regions(detections,
-                     'Results/'+fits_path[fits_path.rfind("/") + 1:].replace(".fits.fz", ".reg")
+                     fits_path[fits_path.rfind("/") + 1:].replace(".fits.fz", ".reg")
                      )
     # for d in detections:
     #     print(f"      {d['label']:<12}  length={d['length']:.0f}px  angle={d['angle']:.1f}°")
@@ -883,7 +886,7 @@ if __name__ == "__main__":
     annotated_bgr = annotate_image(uint8_img, detections)
     # plot_full_pipeline(stages, edge_img, detections, annotated_bgr, uint8_img)
     # plot_detection_stats(detections)
-    report = save_detection_report(detections, fits_path)
+    # report = save_detection_report(detections, fits_path)
 
 
     # print(f"\n******** Clean image?: {len(detections) == 0} ********\n")
